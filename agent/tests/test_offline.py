@@ -323,3 +323,34 @@ def test_citation_gate_requires_exact_url_and_identifier():
     g = [{"url": "https://doi.org/10.1000/abc123"}]
     assert not citations_grounded("doi:10.1000/abc12", g)["pass"]
     assert citations_grounded("doi:10.1000/abc123", g)["pass"]
+
+
+def test_failed_drug_lookups_are_logged_and_reported(log):
+    tools = LungPairTools(FakeApi())
+    tools.resolve_pubchem = lambda name: {"found": False, "name": name, "error": "timed out", "source": "pubchem"}
+
+    def chembl_down(name):
+        raise ValueError("bad reply")
+
+    tools.get_chembl_mechanism = chembl_down
+    rep = run_pipeline("Which partner should a lab screen with gefitinib next?", tools, log,
+                       client=FakeGemini(), approve=approve_first, pubmed_check=False,
+                       follow_redirects=False, top_k=1)
+    c = rep["candidates"][0]
+    assert {(x["source"], x["error"]) for x in c["lookup_errors"]} == {
+        ("pubchem", "timed out"), ("chembl", "ValueError: bad reply")}
+    assert len(c["lookup_errors"]) == 4                            # two drugs, two sources
+    assert c["evidence"]["status"] != "error"                      # research still ran
+    recs = [json.loads(line) for line in open(log.path)]
+    assert sum(r["kind"] == "error" and r.get("agent") == "lookup" for r in recs) == 4
+
+
+def test_drug_not_found_is_not_an_error(log):
+    tools = LungPairTools(FakeApi())
+    tools.resolve_pubchem = lambda name: {"found": False, "name": name, "source": "pubchem"}
+    tools.get_chembl_mechanism = lambda name: {"found": True, "mechanisms": [{"mechanism": "EGFR inhibitor"}]}
+    rep = run_pipeline("Which partner should a lab screen with gefitinib next?", tools, log,
+                       client=FakeGemini(), approve=approve_first, pubmed_check=False,
+                       follow_redirects=False, top_k=1)
+    c = rep["candidates"][0]
+    assert "lookup_errors" not in c and c["chembl_mechs_a"] == ["EGFR inhibitor"]

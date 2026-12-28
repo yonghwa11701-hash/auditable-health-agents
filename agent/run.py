@@ -148,6 +148,8 @@ def main(argv=None) -> int:
         ev = c.get("evidence") or {}
         print(f"\n--- {i}. {c['drug_a']} + {c['drug_b']}  [{ev.get('status')}]")
         print(ev.get("text", ""))
+        for x in c.get("lookup_errors", []):
+            print(f"  lookup failed: {x['source']} for {x['drug']}: {x['error']}")
         for g in ev.get("gates", []):
             if not g["pass"]:
                 print("  gate FAIL:", g["gate"], (g["detail"] or {}).get("not_grounded", g["detail"]))

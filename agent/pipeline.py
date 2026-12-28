@@ -89,6 +89,27 @@ def evidence_for(client, pair: dict, withheld_names: list[str], log: RunLog,
             "model": r["model"]}
 
 
+def _add_drug_facts(c: dict, tools, log) -> None:
+    """Add PubChem and ChEMBL facts to a candidate pair. A failed lookup never stops
+    the run, but it is logged and listed in c["lookup_errors"]. "Not found" is not a failure."""
+    for side in ("a", "b"):
+        drug = c[f"drug_{side}"]
+        for source, fetch in (("pubchem", tools.resolve_pubchem), ("chembl", tools.get_chembl_mechanism)):
+            try:
+                facts = fetch(drug)
+                error = facts.get("error")
+                if facts.get("found") and source == "pubchem":
+                    c[f"smiles_{side}"], c[f"cid_{side}"] = facts.get("smiles"), facts.get("cid")
+                elif facts.get("found") and facts.get("mechanisms"):
+                    c[f"chembl_mechs_{side}"] = [m["mechanism"] for m in facts["mechanisms"]]
+            except Exception as e:
+                error = f"{type(e).__name__}: {e}"
+            if error:
+                c.setdefault("lookup_errors", []).append({"source": source, "drug": drug, "error": error})
+                log.write("error", agent="lookup", source=source, drug=drug,
+                          pair=f'{c["drug_a"]}+{c["drug_b"]}', error=error)
+
+
 def run_pipeline(question: str, tools: LungPairTools, log: RunLog, client=None,
                  top_k: int | None = None, approve: Callable[[list[dict]], dict] | None = None,
                  pubmed_check: bool = True, follow_redirects: bool = True) -> dict:
@@ -165,23 +186,7 @@ def run_pipeline(question: str, tools: LungPairTools, log: RunLog, client=None,
     # 3. Research + checks per candidate, in parallel ----------------------
     def _one(c):
         try:
-            try:
-                p_a = tools.resolve_pubchem(c["drug_a"])
-                p_b = tools.resolve_pubchem(c["drug_b"])
-                if p_a.get("found"):
-                    c["smiles_a"] = p_a.get("smiles")
-                    c["cid_a"] = p_a.get("cid")
-                if p_b.get("found"):
-                    c["smiles_b"] = p_b.get("smiles")
-                    c["cid_b"] = p_b.get("cid")
-                c_a = tools.get_chembl_mechanism(c["drug_a"])
-                c_b = tools.get_chembl_mechanism(c["drug_b"])
-                if c_a.get("found") and c_a.get("mechanisms"):
-                    c["chembl_mechs_a"] = [m["mechanism"] for m in c_a["mechanisms"]]
-                if c_b.get("found") and c_b.get("mechanisms"):
-                    c["chembl_mechs_b"] = [m["mechanism"] for m in c_b["mechanisms"]]
-            except Exception:
-                pass
+            _add_drug_facts(c, tools, log)
             return evidence_for(client, c, withheld_names, log, pubmed_check, follow_redirects)
         except Exception as e:
             log.write("error", agent="research", pair=f'{c["drug_a"]}+{c["drug_b"]}',
