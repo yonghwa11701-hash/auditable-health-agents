@@ -15,3 +15,5 @@ jobs:
       - run: python -m eval.run_eval
       - run: python -m agent.replay > /dev/null
       - run: docker build -t demo . && docker run -d -p 8080:8080 -e K_SERVICE=ci --name demo demo && sleep 3 && curl -fsS localhost:8080/health
+      - run: pip install -r adk_agent/requirements.txt
+      - run: python -m pytest -q adk_agent
